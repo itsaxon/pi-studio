@@ -1,0 +1,4 @@
+# The Pages site is served from this folder, screenshots included.
+# The root .gitignore ignores PNGs here so local captures stay out of git.
+# This negation lets a curated landing-page screenshot be committed.
+!screenshots/*.png

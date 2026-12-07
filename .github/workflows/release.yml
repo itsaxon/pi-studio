@@ -1,0 +1,94 @@
+name: Release Windows build
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm can skip Electron's and esbuild's install scripts (ignore-scripts,
+      # a policy, or a cache restore without binaries). Re-run them explicitly
+      # so packaging fails here, with a clear message, rather than midway
+      # through electron-builder.
+      - name: Ensure Electron and esbuild binaries
+        shell: pwsh
+        run: |
+          if (Test-Path "node_modules/electron/install.js") {
+            node node_modules/electron/install.js
+          }
+          if (-not (Test-Path "node_modules/electron/dist/electron.exe")) {
+            throw "Electron binary missing at node_modules/electron/dist/electron.exe. npm skipped Electron's postinstall; run 'node node_modules/electron/install.js' or approve its install script before building."
+          }
+
+          if (Test-Path "node_modules/esbuild/install.js") {
+            node node_modules/esbuild/install.js
+          }
+          node -e "require('esbuild').transformSync('const ok = 1'); console.log('esbuild runtime OK')"
+
+      - name: Build Windows installers
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "release")) {
+            throw "electron-builder produced no release/ folder."
+          }
+
+          $exes = @(Get-ChildItem -Path "release" -Filter "*.exe" -File)
+          if ($exes.Count -eq 0) {
+            throw "No .exe files in release/. Packaging did not produce an installer."
+          }
+
+          $setup = @($exes | Where-Object { $_.Name -like "Pi-Studio-Setup-*.exe" })
+          $portable = @($exes | Where-Object { $_.Name -like "Pi-Studio-Portable-*.exe" })
+          if ($setup.Count -eq 0) { throw "Missing Pi-Studio-Setup-*.exe (NSIS target)." }
+          if ($portable.Count -eq 0) { throw "Missing Pi-Studio-Portable-*.exe (portable target)." }
+
+          foreach ($exe in $exes) {
+            $mb = [math]::Round($exe.Length / 1MB, 1)
+            if ($exe.Length -lt 40MB) {
+              throw "$($exe.Name) is only $mb MB; expected more than 40 MB."
+            }
+          }
+
+          Get-ChildItem -Path "release" -File |
+            Select-Object Name, @{ Name = "MB"; Expression = { [math]::Round($_.Length / 1MB, 1) } } |
+            Format-Table -AutoSize
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.exe
+            release/latest*.yml
+          generate_release_notes: true
+          draft: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
