@@ -128,8 +128,24 @@ function registerIpc(): void {
   });
 }
 
+function appIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'icon.png'),
+    path.join(__dirname, '../../build/icon.png'),
+  ];
+  for (const c of candidates) {
+    try {
+      if (c && require('node:fs').existsSync(c)) return c;
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined;
+}
+
 async function createWindow(): Promise<BrowserWindow> {
   const win = new BrowserWindow({
+    icon: appIconPath(),
     width: 1280,
     height: 820,
     minWidth: 860,
